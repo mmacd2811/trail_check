@@ -5,6 +5,8 @@
  * "trail"/"trails". If found, Outlook shows a "did you mean trial?" prompt with
  * "Send Anyway" / "Don't Send" buttons.
  *
+ * Version 1.0.2
+ *
  * Ribbon button "Check trail/trial": runs the same check while drafting.
  *
  * Everything runs inside Outlook - no email content is sent anywhere.
@@ -51,26 +53,44 @@ function scanItem(callback) {
 }
 
 function onMessageSendHandler(event) {
+  var finished = false;
+  function finish(opts) {
+    if (finished) return;
+    finished = true;
+    try { event.completed(opts); } catch (e) { /* nothing more we can do */ }
+  }
+
+  // Safety net: never leave Outlook spinning. After 5 s, let the user decide.
+  if (typeof setTimeout === "function") {
+    setTimeout(function () {
+      finish({ allowEvent: false,
+               errorMessage: "Trail Check couldn't read this email in time. Check it for 'trail' yourself, then choose Send Anyway." });
+    }, 5000);
+  }
+
   try {
     scanItem(function (hits) {
       try {
         if (hits.length === 0) {
-          event.completed({ allowEvent: true });
+          finish({ allowEvent: true });
           return;
         }
-        var msg = 'Found ' + hits.length + ' use(s) of "trail" - did you mean "trial"?';
+        // Keep to one plain line - new Outlook can reject unusual text in this message
+        var msg = "Found " + hits.length + " use(s) of 'trail' - did you mean 'trial'? ";
+        var shown = [];
         for (var i = 0; i < hits.length && i < 3; i++) {
-          msg += '\n "...' + hits[i] + '..."';
+          shown.push("'..." + hits[i].replace(/["\u201C\u201D]/g, "'") + "...'");
         }
-        if (hits.length > 3) msg += "\n (+" + (hits.length - 3) + " more)";
-        if (msg.length > 500) msg = msg.slice(0, 497) + "...";
-        event.completed({ allowEvent: false, errorMessage: msg });
+        msg += shown.join(", ");
+        if (hits.length > 3) msg += " (+" + (hits.length - 3) + " more)";
+        if (msg.length > 250) msg = msg.slice(0, 247) + "...";
+        finish({ allowEvent: false, errorMessage: msg });
       } catch (e) {
-        event.completed({ allowEvent: true }); // never block sending because of a bug
+        finish({ allowEvent: true }); // never block sending because of a bug
       }
     });
   } catch (e) {
-    event.completed({ allowEvent: true });
+    finish({ allowEvent: true });
   }
 }
 
@@ -104,3 +124,11 @@ function checkNow(event) {
 
 Office.actions.associate("onMessageSendHandler", onMessageSendHandler);
 Office.actions.associate("checkNow", checkNow);
+
+// Some Outlook builds need Office initialised in the HTML runtime as well.
+if (typeof Office.onReady === "function") {
+  Office.onReady(function () {
+    Office.actions.associate("onMessageSendHandler", onMessageSendHandler);
+    Office.actions.associate("checkNow", checkNow);
+  });
+}
